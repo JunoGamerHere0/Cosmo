@@ -25,7 +25,9 @@ function getContent(message) {
       'documentWithCaptionMessage'
     ];
 
-    const wrapper = wrappers.find(key => content[key]?.message);
+    const wrapper = wrappers.find(
+      key => content[key]?.message
+    );
 
     if (!wrapper) break;
     content = content[wrapper].message;
@@ -36,7 +38,6 @@ function getContent(message) {
 
 function getText(message) {
   const content = getContent(message);
-
   if (!content) return '';
 
   return (
@@ -122,7 +123,6 @@ function setupAntiDelete(sock, state) {
       ) continue;
 
       const content = getContent(msg);
-
       if (!content || content.protocolMessage) continue;
 
       const key = getCacheKey(msg.key);
@@ -132,7 +132,6 @@ function setupAntiDelete(sock, state) {
         savedAt: Date.now()
       });
 
-      // Keep cache size limited
       while (state.cache.size > MAX_CACHE) {
         const oldest = state.cache.keys().next().value;
         state.cache.delete(oldest);
@@ -154,7 +153,6 @@ function setupAntiDelete(sock, state) {
       if (!isRevoke) continue;
 
       const key = item.key;
-
       if (!key?.remoteJid || !key?.id) continue;
 
       await restoreDeleted(sock, state, key);
@@ -167,7 +165,6 @@ function setupAntiDelete(sock, state) {
 
     for (const msg of messages || []) {
       const content = getContent(msg);
-
       const revoke = content?.protocolMessage;
 
       if (
@@ -189,7 +186,6 @@ function setupAntiDelete(sock, state) {
 async function restoreDeleted(sock, state, key) {
   const cacheKey = getCacheKey(key);
 
-  // Prevent duplicate restoration
   if (state.processed.has(cacheKey)) return;
 
   const saved = state.cache.get(cacheKey);
@@ -200,26 +196,23 @@ async function restoreDeleted(sock, state, key) {
   }
 
   state.processed.add(cacheKey);
-
   state.cache.delete(cacheKey);
 
-  if (Date.now() - saved.savedAt > CACHE_TIME) {
-    return;
-  }
+  if (Date.now() - saved.savedAt > CACHE_TIME) return;
 
   const original = saved.message;
   const sender = getSender(original);
   const content = getContent(original);
+  const text = getText(original);
 
+  // Required format: no title and no chat number
   const header =
-    '🗑️ JUNO ANTIDELETE\n\n' +
-    '👤 Deleted by: ' + sender + '\n' +
-    '💬 Chat: ' + (key.remoteJid || 'Unknown') + '\n\n' +
-    '📩 Recovered message:';
+    `👤 Deleted by: ${sender}\n\n` +
+    `📩 Received message:`;
+
+  let target;
 
   try {
-    let target;
-
     if (state.mode === 'pm') {
       if (!sock.user?.id) {
         throw new Error('Bot WhatsApp number unavailable');
@@ -232,12 +225,8 @@ async function restoreDeleted(sock, state, key) {
       target = key.remoteJid;
     }
 
-    if (!target) throw new Error('Destination unavailable');
-
-    if (state.mode === 'chat') {
-      await sock.sendMessage(target, { text: header });
-    } else {
-      await sock.sendMessage(target, { text: header });
+    if (!target) {
+      throw new Error('Destination unavailable');
     }
 
     const mediaTypes = [
@@ -248,76 +237,89 @@ async function restoreDeleted(sock, state, key) {
       'stickerMessage'
     ];
 
-    const mediaType = mediaTypes.find(type => content?.[type]);
+    const mediaType = mediaTypes.find(
+      type => content?.[type]
+    );
 
-    if (mediaType) {
-      const media = content[mediaType];
-
-      const buffer = await downloadMediaMessage(
-        original,
-        'buffer',
-        {},
-        {
-          reuploadRequest: sock.updateMediaMessage
-            ? sock.updateMediaMessage.bind(sock)
-            : undefined
-        }
-      );
-
-      if (!buffer || !buffer.length) {
-        throw new Error('Media download failed');
-      }
-
-      let payload;
-
-      switch (mediaType) {
-        case 'imageMessage':
-          payload = {
-            image: buffer,
-            caption: media.caption || undefined
-          };
-          break;
-
-        case 'videoMessage':
-          payload = {
-            video: buffer,
-            caption: media.caption || undefined,
-            gifPlayback: media.gifPlayback || false
-          };
-          break;
-
-        case 'audioMessage':
-          payload = {
-            audio: buffer,
-            mimetype: media.mimetype || 'audio/mpeg',
-            ptt: media.ptt || false
-          };
-          break;
-
-        case 'documentMessage':
-          payload = {
-            document: buffer,
-            mimetype: media.mimetype || 'application/octet-stream',
-            fileName: media.fileName || 'recovered-file'
-          };
-          break;
-
-        case 'stickerMessage':
-          payload = {
-            sticker: buffer
-          };
-          break;
-      }
-
-      if (payload) {
-        await sock.sendMessage(target, payload);
-      }
-    } else {
-      const text = getText(original);
-
+    // Text message: everything in one bubble
+    if (!mediaType) {
       await sock.sendMessage(target, {
-        text: text || '[Unsupported message type]'
+        text: `${header}\n${text || '[Unsupported message type]'}`
       });
+
+      console.log('[JUNO ANTIDELETE] Message restored:', cacheKey);
+      return;
+    }
+
+    const media = content[mediaType];
+
+    const buffer = await downloadMediaMessage(
+      original,
+      'buffer',
+      {},
+      {
+        reuploadRequest: sock.updateMediaMessage
+          ? sock.updateMediaMessage.bind(sock)
+          : undefined
+      }
+    );
+
+    if (!buffer || !buffer.length) {
+      throw new Error('Media download failed');
+    }
+
+    let payload;
+
+    switch (mediaType) {
+      case 'imageMessage':
+        payload = {
+          image: buffer,
+          caption: `${header}\n${text || ''}`.trim()
+        };
+        break;
+
+      case 'videoMessage':
+        payload = {
+          video: buffer,
+          caption: `${header}\n${text || ''}`.trim(),
+          gifPlayback: media.gifPlayback || false
+        };
+        break;
+
+      case 'documentMessage':
+        payload = {
+          document: buffer,
+          mimetype: media.mimetype || 'application/octet-stream',
+          fileName: media.fileName || 'recovered-file',
+          caption: `${header}\n${text || ''}`.trim()
+        };
+        break;
+
+      case 'audioMessage':
+        await sock.sendMessage(target, {
+          text: `${header}\n${text || ''}`.trim()
+        });
+
+        payload = {
+          audio: buffer,
+          mimetype: media.mimetype || 'audio/mpeg',
+          ptt: media.ptt || false
+        };
+        break;
+
+      case 'stickerMessage':
+        await sock.sendMessage(target, {
+          text: `${header}\n${text || ''}`.trim()
+        });
+
+        payload = {
+          sticker: buffer
+        };
+        break;
+    }
+
+    if (payload) {
+      await sock.sendMessage(target, payload);
     }
 
     console.log('[JUNO ANTIDELETE] Message restored:', cacheKey);
@@ -325,13 +327,16 @@ async function restoreDeleted(sock, state, key) {
   } catch (error) {
     console.error('[JUNO ANTIDELETE ERROR]', error);
 
-    try {
-      await sock.sendMessage(target, {
-        text: '⚠️ JUNO ANTIDELETE: Message detected, but recovery failed.\n' +
-          error.message
-      });
-    } catch (sendError) {
-      console.error('[JUNO ANTIDELETE SEND ERROR]', sendError);
+    if (target) {
+      try {
+        await sock.sendMessage(target, {
+          text:
+            '⚠️ JUNO ANTIDELETE: Message detected, but recovery failed.\n' +
+            error.message
+        });
+      } catch (sendError) {
+        console.error('[JUNO ANTIDELETE SEND ERROR]', sendError);
+      }
     }
   }
 }
