@@ -24,8 +24,12 @@ function getQuotedMessage(message) {
   const visited = new Set();
 
   function search(obj, depth = 0) {
-    if (!obj || typeof obj !== 'object' ||
-        depth > 10 || visited.has(obj)) {
+    if (
+      !obj ||
+      typeof obj !== 'object' ||
+      depth > 10 ||
+      visited.has(obj)
+    ) {
       return null;
     }
 
@@ -178,23 +182,25 @@ Cosmo(
       const inputPath = path.join(tempDir, 'input.audio');
       const outputPath = path.join(tempDir, 'voice.ogg');
 
-      await sendText(message, '⏳ Converting audio to voice note...');
-
       await downloadMedia(
         audio.media,
         audio.type,
         inputPath
       );
 
-      if (!fs.existsSync(inputPath) ||
-          fs.statSync(inputPath).size === 0) {
+      if (
+        !fs.existsSync(inputPath) ||
+        fs.statSync(inputPath).size === 0
+      ) {
         throw new Error('Downloaded audio is empty');
       }
 
       await convertToVoice(inputPath, outputPath);
 
-      if (!fs.existsSync(outputPath) ||
-          fs.statSync(outputPath).size === 0) {
+      if (
+        !fs.existsSync(outputPath) ||
+        fs.statSync(outputPath).size === 0
+      ) {
         throw new Error('Audio conversion failed');
       }
 
