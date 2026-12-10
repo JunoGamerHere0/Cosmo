@@ -68,7 +68,6 @@ async function createJunoMail() {
   for (let attempt = 0; attempt < 5; attempt++) {
     const domain = domains[crypto.randomInt(0, domains.length)];
     const username = 'juno' + crypto.randomBytes(5).toString('hex');
-
     address = `${username}@${domain}`;
 
     try {
@@ -196,7 +195,6 @@ function getChatId(message) {
 function findSession(chatId, email = null) {
   if (email) {
     const session = sessions.get(email.toLowerCase());
-
     return session?.chatId === chatId ? session : null;
   }
 
@@ -217,7 +215,7 @@ Cosmo(
     const chatId = getChatId(message);
 
     try {
-      await sendText(message, '⏳ Creating JUNO mailbox...');
+      await sendText(message, '⏳ Creating Your Temporary Email...');
 
       const mail = await createJunoMail();
 
@@ -234,7 +232,7 @@ Cosmo(
         `📥 Inbox: .junoinbox\n` +
         `🔐 OTP: .junootp\n\n` +
         `⏳ Lifetime: 1 hour\n\n` +
-        `⚡ Powered by JUNO MD\n` +
+        `⚡ Powered by JUNO GAMER\n` +
         `╰━━━━━━━━━━━━━━━━━━━━╯`
       );
 
@@ -294,6 +292,7 @@ Cosmo(
         );
 
         const sender = getSender(full);
+
         const subject =
           full.subject || item.subject || 'No Subject';
 
@@ -319,7 +318,7 @@ Cosmo(
         `📧 Email: ${session.address}\n` +
         `📨 Total: ${messages.length}\n\n` +
         output.join('\n\n━━━━━━━━━━━━━━\n\n') +
-        `\n\n⚡ JUNO MD\n` +
+        `\n\n⚡ JUNO GAMER\n` +
         `╰━━━━━━━━━━━━━━━━━━╯`
       );
 
@@ -387,7 +386,7 @@ Cosmo(
             `📧 Email: ${session.address}\n` +
             `📌 Subject: ${mail.subject || 'No Subject'}\n` +
             `🔐 OTP: ${[...new Set(matches)].join(', ')}\n\n` +
-            `⚡ Powered by JUNO MD\n` +
+            `⚡ Powered by JUNO GAMER\n` +
             `╰━━━━━━━━━━━━━━━━━━╯`
           );
         }
