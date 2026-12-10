@@ -1,6 +1,6 @@
 {
   "name": "cosmo-bot",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "Cosmo-Bot - a modular WhatsApp bot powered by Node.js and Baileys.",
   "author": "Shuhaib",
   "private": true,
