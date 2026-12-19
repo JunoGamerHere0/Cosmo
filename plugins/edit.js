@@ -17,7 +17,9 @@ try {
     messages: saved?.messages || {},
     edits: saved?.edits || []
   };
-} catch (_) {}
+} catch (e) {
+  console.log('[UNEDIT] Database load:', e.message);
+}
 
 function save() {
   try {
@@ -28,7 +30,7 @@ function save() {
 }
 
 function getText(content, depth = 0) {
-  if (!content || typeof content !== 'object' || depth > 8) {
+  if (!content || typeof content !== 'object' || depth > 12) {
     return '';
   }
 
@@ -36,20 +38,49 @@ function getText(content, depth = 0) {
     return content.conversation;
   }
 
-  for (const type of [
+  const types = [
     'extendedTextMessage',
     'imageMessage',
     'videoMessage',
-    'documentMessage'
-  ]) {
+    'documentMessage',
+    'audioMessage'
+  ];
+
+  for (const type of types) {
     const item = content[type];
 
-    if (typeof item?.text === 'string') return item.text;
-    if (typeof item?.caption === 'string') return item.caption;
+    if (typeof item?.text === 'string') {
+      return item.text;
+    }
+
+    if (typeof item?.caption === 'string') {
+      return item.caption;
+    }
+  }
+
+  const wrappers = [
+    'ephemeralMessage',
+    'viewOnceMessage',
+    'viewOnceMessageV2',
+    'documentWithCaptionMessage'
+  ];
+
+  for (const wrapper of wrappers) {
+    if (content[wrapper]?.message) {
+      const result = getText(
+        content[wrapper].message,
+        depth + 1
+      );
+
+      if (result) return result;
+    }
   }
 
   for (const [key, value] of Object.entries(content)) {
-    if (key === 'messageContextInfo') continue;
+    if (
+      key === 'messageContextInfo' ||
+      key === 'protocolMessage'
+    ) continue;
 
     if (value && typeof value === 'object') {
       const result = getText(value, depth + 1);
@@ -64,35 +95,95 @@ function makeId(jid, id) {
   return `${jid}:${id}`;
 }
 
+function rememberMessage(msg) {
+  const jid = msg.key?.remoteJid;
+  const id = msg.key?.id;
+  const text = getText(msg.message);
+
+  if (!jid || !id || !text) return false;
+
+  const key = makeId(jid, id);
+
+  if (state.messages[key]) return false;
+
+  state.messages[key] = {
+    jid,
+    id,
+    text,
+    fromMe: !!msg.key.fromMe,
+    time: Date.now()
+  };
+
+  console.log('[UNEDIT] Original saved:', id);
+
+  return true;
+}
+
+function handleEdit(item) {
+  const key = item?.key;
+  const edited = item?.update?.message?.editedMessage;
+
+  if (!key?.remoteJid || !key?.id || !edited) {
+    console.log('[UNEDIT] No valid edit payload found');
+    return false;
+  }
+
+  const newText = getText(edited.message || edited);
+
+  if (!newText) {
+    console.log('[UNEDIT] Edited text unavailable');
+    return false;
+  }
+
+  const id = makeId(key.remoteJid, key.id);
+  const old = state.messages[id];
+
+  const original = old?.text || null;
+
+  state.edits.push({
+    jid: key.remoteJid,
+    id: key.id,
+    original,
+    edited: newText,
+    fromMe: !!key.fromMe,
+    time: Date.now()
+  });
+
+  state.messages[id] = {
+    jid: key.remoteJid,
+    id: key.id,
+    text: newText,
+    fromMe: !!key.fromMe,
+    time: Date.now()
+  };
+
+  console.log('[UNEDIT] EDIT DETECTED');
+  console.log('[UNEDIT] Original:', original);
+  console.log('[UNEDIT] Edited:', newText);
+
+  return true;
+}
+
 function ensureListener(sock) {
   if (!sock?.ev || hooked.has(sock)) return;
 
   hooked.add(sock);
 
-  // Save original incoming and outgoing messages.
+  console.log('[UNEDIT] Listener started');
+
+  // Capture original messages.
   sock.ev.on('messages.upsert', ({ messages, type }) => {
     if (type !== 'notify') return;
 
     let changed = false;
 
     for (const msg of messages || []) {
-      const jid = msg.key?.remoteJid;
-      const id = msg.key?.id;
-      const text = getText(msg.message);
+      if (!msg.key?.remoteJid || !msg.key?.id) continue;
 
-      if (!jid || !id || !text) continue;
+      // Ignore status messages.
+      if (msg.key.remoteJid === 'status@broadcast') continue;
 
-      const key = makeId(jid, id);
-
-      if (!state.messages[key]) {
-        state.messages[key] = {
-          jid,
-          id,
-          text,
-          fromMe: !!msg.key.fromMe,
-          time: Date.now()
-        };
-
+      if (rememberMessage(msg)) {
         changed = true;
       }
     }
@@ -110,43 +201,28 @@ function ensureListener(sock) {
     }
   });
 
-  // Detect WhatsApp message edits.
+  // Capture edited messages.
   sock.ev.on('messages.update', (updates) => {
+    console.log('[UNEDIT] UPDATE EVENT RECEIVED');
+
+    let changed = false;
+
     for (const item of updates || []) {
-      const key = item.key;
-      const edited = item.update?.message?.editedMessage;
+      try {
+        console.log(
+          '[UNEDIT] UPDATE:',
+          JSON.stringify(item)
+        );
 
-      if (!key?.remoteJid || !key?.id || !edited) continue;
-
-      const newText = getText(edited.message || edited);
-
-      if (!newText) continue;
-
-      const id = makeId(key.remoteJid, key.id);
-      const old = state.messages[id];
-
-      const oldText = old?.text || null;
-
-      state.edits.push({
-        jid: key.remoteJid,
-        id: key.id,
-        original: oldText,
-        edited: newText,
-        time: Date.now()
-      });
-
-      state.messages[id] = {
-        jid: key.remoteJid,
-        id: key.id,
-        text: newText,
-        fromMe: !!key.fromMe,
-        time: Date.now()
-      };
-
-      console.log('[UNEDIT] Edit detected:', key.id);
+        if (handleEdit(item)) {
+          changed = true;
+        }
+      } catch (e) {
+        console.error('[UNEDIT] Edit error:', e.message);
+      }
     }
 
-    if (updates?.length) {
+    if (changed) {
       if (state.edits.length > 2000) {
         state.edits = state.edits.slice(-2000);
       }
@@ -154,20 +230,18 @@ function ensureListener(sock) {
       save();
     }
   });
-
-  console.log('[UNEDIT] Message listener active');
 }
 
-// Attach listener when bot is ready.
+// Start listener when bot is ready.
 Cosmo({ on: 'ready' }, (sock) => {
   ensureListener(sock);
 });
 
-// Only one command: .unedit
+// Only command: .unedit
 Cosmo({
   pattern: 'unedit',
   fromMe: true,
-  desc: 'Show edited message history in this chat',
+  desc: 'Show WhatsApp message edit history',
   type: 'owner'
 }, async (ctx) => {
   const { sock, jid, msg } = ctx;
@@ -177,35 +251,40 @@ Cosmo({
   try {
     const list = state.edits
       .filter(item => item.jid === jid)
-      .slice(-5)
+      .slice(-10)
       .reverse();
 
     if (!list.length) {
       return await sock.sendMessage(jid, {
-        text: '*No edit history found in this chat.*\n\nBot must capture the original message before it is edited.'
+        text:
+          '*NO EDIT HISTORY FOUND*\n\n' +
+          'Bot has not captured any edits in this chat yet.\n\n' +
+          'Make sure the bot was online before the message was edited.'
       }, { quoted: msg });
     }
 
     const output = list.map((item, index) => {
       return [
-        `*Edit ${index + 1}*`,
-        `Original: ${item.original || '(Original text not captured)'}`,
+        `*EDIT ${index + 1}*`,
+        `Original: ${item.original || '(Original not captured)'}`,
         `Edited: ${item.edited}`,
         `Time: ${new Date(item.time).toLocaleString('en-IN', {
           timeZone: 'Asia/Kolkata'
         })}`
       ].join('\n');
-    }).join('\n\n━━━━━━━━━━━━━━\n\n');
+    }).join('\n\n--------------------\n\n');
 
     await sock.sendMessage(jid, {
-      text: `*WHATSAPP EDIT HISTORY*\n\n${output}`
+      text: '*WHATSAPP EDIT HISTORY*\n\n' + output
     }, { quoted: msg });
 
   } catch (e) {
-    console.error('[UNEDIT ERROR]', e);
+    console.error('[UNEDIT COMMAND ERROR]', e);
 
     await sock.sendMessage(jid, {
       text: `Unedit failed: ${e.message}`
     }, { quoted: msg });
   }
 });
+
+console.log('[UNEDIT] Plugin loaded');
